@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Домофон — Управление</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+
+<body>
+    <div id="toast" class="toast"></div>
+    <div class="container">
+        <div class="nav-tabs">
+            <button class="tab-btn active" id="btn-tab-main" onclick="switchTab('main')">📹 Камера</button>
+            <button class="tab-btn" id="btn-tab-base" onclick="switchTab('base')">👥 База (<span
+                    id="m-faces">0</span>)</button>
+            <button class="tab-btn" id="btn-tab-settings" onclick="switchTab('settings')">⚙️ Настройки</button>
+        </div>
+
+        <!-- ВКЛАДКА 1: Камера, дверь и график телеметрии -->
+        <div id="tab-main" class="tab-pane active">
+            <div class="video-box" id="cam">
+                <div class="face-overlay" id="face-overlay"></div>
+                <div class="video-hud">
+                    <span id="m-fps">— fps</span>
+                    <span id="m-uptime">0м 0с</span>
+                </div>
+            </div>
+            <div class="status-bar" id="st">Подключение к камере...</div>
+            <button class="btn-door" id="btn-door" onclick="openDoor()">🔓 Открыть дверь</button>
+
+            <div class="card chart-card">
+                <div class="chart-header">
+                    <div class="chart-legend">
+                        <span class="leg-item"><i style="background:#58a6ff;"></i>Поиск: <b id="m-det">—</b></span>
+                        <span class="leg-item"><i style="background:#3fb950;"></i>Узнав.: <b id="m-rec">—</b></span>
+                        <span class="leg-item"><i style="background:#d29922;"></i>CPU: <b id="m-load">—</b></span>
+                        <span class="leg-item"><i style="background:#f85149;"></i>Темп.: <b id="m-temp">—</b></span>
+                    </div>
+                </div>
+                <canvas id="perf-chart" height="130"></canvas>
+            </div>
+
+            <div class="card">
+                <div class="card-title">Последние открытия двери</div>
+                <div id="door-logs">
+                    <div style="color:#8b949e;font-size:14px;">Открытий пока не было</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ВКЛАДКА 2: Последние распознавания и база эталонов -->
+        <div id="tab-base" class="tab-pane">
+            <div class="card">
+                <div class="card-title">Последние распознавания</div>
+                <div id="logs">
+                    <div style="color:#8b949e;font-size:14px;">Пока никого не зафиксировано</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">База эталонов</div>
+                <div id="list">Загрузка...</div>
+            </div>
+        </div>
+
+        <!-- ВКЛАДКА 3: Настройки по плавным сворачиваемым блокам -->
+        <div id="tab-settings" class="tab-pane">
+            <!-- БЛОК 1: Видеопоток -->
+            <div class="card acc-card open">
+                <div class="card-title" onclick="toggleAcc(this)">📡 Источник видеопотока</div>
+                <div class="acc-wrap">
+                    <div class="acc-inner">
+                        <div class="card-body">
+                            <div class="form-group">
+                                <div class="field">
+                                    <span>Режим подключения:</span>
+                                    <select id="cfg-source" onchange="toggleStreamSource()">
+                                        <option value="domru">Умный Дом.ру (облако)</option>
+                                        <option value="url">Прямая ссылка на поток (RTSP / HTTP)</option>
+                                    </select>
+                                </div>
+
+                                <div id="domru-fields" class="form-group">
+                                    <div class="field">
+                                        <span>Выберите камеру:</span>
+                                        <div class="select-row">
+                                            <select id="cfg-cam">
+                                                <option value="">Загрузка списка камер...</option>
+                                            </select>
+                                            <button class="btn-icon" onclick="loadCameras()"
+                                                title="Обновить список">🔄</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Качество потока «Дом.ру»:</span>
+                                        <select id="cfg-ls">
+                                            <option value="1">Лёгкий поток (960×528 — меньше нагрузка)</option>
+                                            <option value="0">HD поток (1280×720 — выше чёткость)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div id="url-fields" class="field" style="display:none;">
+                                    <span>Ссылка на поток (RTSP / HTTP / HLS):</span>
+                                    <input id="cfg-url" type="text"
+                                        placeholder="rtsp://admin:pass@192.168.1.50:554/stream1">
+                                </div>
+
+                                <div class="field">
+                                    <div class="field-row"><span>Сдвиг обрезки кадра вправо (%):</span><b
+                                            id="v-crop">0</b></div>
+                                    <input id="cfg-crop" type="range" min="0" max="100" step="2" value="0"
+                                        oninput="document.getElementById('v-crop').innerText=this.value">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- БЛОК 2: Управление дверью (только для Дом.ру) -->
+            <div class="card acc-card" id="door-settings-card">
+                <div class="card-title" onclick="toggleAcc(this)">🚪 Управление дверью</div>
+                <div class="acc-wrap">
+                    <div class="acc-inner">
+                        <div class="card-body">
+                            <div class="form-group">
+                                <div class="field">
+                                    <span>Дверь / замок для открытия:</span>
+                                    <select id="cfg-door">
+                                        <option value="">Автоматически по камере</option>
+                                    </select>
+                                </div>
+
+                                <div class="field">
+                                    <label class="toggle-row">
+                                        <span>Автооткрытие при узнавании лица</span>
+                                        <input id="cfg-auto" type="checkbox" onchange="toggleAutoOpen()">
+                                    </label>
+                                </div>
+
+                                <div id="auto-fields" class="field" style="display:none;">
+                                    <div class="field-row"><span>Пауза между автооткрытиями (сек):</span><b
+                                            id="v-cd">15</b></div>
+                                    <input id="cfg-cd" type="range" min="5" max="60" step="5" value="15"
+                                        oninput="document.getElementById('v-cd').innerText=this.value">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- БЛОК 3: Яндекс Умный дом (Dealgate MQTT) -->
+            <div class="card acc-card">
+                <div class="card-title" onclick="toggleAcc(this)">🏠 Яндекс Умный дом (Dealgate MQTT)</div>
+                <div class="acc-wrap">
+                    <div class="acc-inner">
+                        <div class="card-body">
+                            <div class="form-group">
+                                <div class="field">
+                                    <label class="toggle-row">
+                                        <span>Включить интеграцию MQTT</span>
+                                        <input id="cfg-mqtt" type="checkbox" onchange="toggleMqttFields()">
+                                    </label>
+                                </div>
+
+                                <div id="mqtt-fields" class="form-group" style="display:none;">
+                                    <div class="field">
+                                        <span>MQTT Сервер:</span>
+                                        <input id="cfg-mqtt-host" type="text" placeholder="mqtt.dealgate.ru">
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Порт:</span>
+                                        <input id="cfg-mqtt-port" type="number" placeholder="1883">
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Логин (Username из профиля Dealgate):</span>
+                                        <input id="cfg-mqtt-user" type="text" autocomplete="off">
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Пароль (Password из профиля Dealgate):</span>
+                                        <input id="cfg-mqtt-pass" type="password" autocomplete="new-password">
+                                    </div>
+
+                                    <div class="field">
+                                        <span>MQTT Client ID:</span>
+                                        <input id="cfg-mqtt-cid" type="text" placeholder="intercom-domru">
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Топик кнопки открытия (Питание / Тумблер):</span>
+                                        <div class="select-row">
+                                            <input id="cfg-mqtt-power" type="text" placeholder="intercom-domru/power">
+                                            <button type="button" class="btn-icon" onclick="testMqtt('power')"
+                                                title="Проверить кнопку">▶️</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Топик датчика открытия (Сенсор — лицо узнано):</span>
+                                        <div class="select-row">
+                                            <input id="cfg-mqtt-open" type="text" placeholder="intercom-domru/open">
+                                            <button type="button" class="btn-icon" onclick="testMqtt('open')"
+                                                title="Проверить датчик открытия">▶️</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="field">
+                                        <span>Топик датчика движения (Сенсор — звонок):</span>
+                                        <div class="select-row">
+                                            <input id="cfg-mqtt-motion" type="text" placeholder="intercom-domru/motion">
+                                            <button type="button" class="btn-icon" onclick="testMqtt('motion')"
+                                                title="Проверить датчик движения">▶️</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- БЛОК 4: Нейросеть и распознавание -->
+            <div class="card acc-card">
+                <div class="card-title" onclick="toggleAcc(this)">🧠 Нейросеть и распознавание</div>
+                <div class="acc-wrap">
+                    <div class="acc-inner">
+                        <div class="card-body">
+                            <div class="form-group">
+                                <div class="field">
+                                    <div class="field-row"><span>Мин. размер лица (px):</span><b id="v-minface">60</b>
+                                    </div>
+                                    <input id="cfg-minface" type="range" min="30" max="140" step="5" value="60"
+                                        oninput="document.getElementById('v-minface').innerText=this.value">
+                                </div>
+
+                                <div class="field">
+                                    <div class="field-row"><span>Мин. резкость лица (0 = выкл):</span><b
+                                            id="v-sharp">35</b></div>
+                                    <input id="cfg-sharp" type="range" min="0" max="100" step="5" value="35"
+                                        oninput="document.getElementById('v-sharp').innerText=this.value">
+                                </div>
+
+                                <div class="field">
+                                    <div class="field-row"><span>Порог поиска лиц (детектор):</span><b
+                                            id="v-det">0.50</b></div>
+                                    <input id="cfg-det" type="range" min="0.30" max="0.85" step="0.01" value="0.50"
+                                        oninput="document.getElementById('v-det').innerText=this.value">
+                                </div>
+
+                                <div class="field">
+                                    <div class="field-row"><span>Строгость узнавания:</span><b id="v-sim">0.40</b></div>
+                                    <input id="cfg-sim" type="range" min="0.25" max="0.75" step="0.01" value="0.40"
+                                        oninput="document.getElementById('v-sim').innerText=this.value">
+                                </div>
+
+                                <div class="field">
+                                    <div class="field-row"><span>Частота проверки (FPS):</span><b id="v-fps">2</b></div>
+                                    <input id="cfg-fps" type="range" min="1" max="10" step="1" value="2"
+                                        oninput="document.getElementById('v-fps').innerText=this.value">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- БЛОК 5: Аккаунт -->
+            <div class="card acc-card">
+                <div class="card-title" onclick="toggleAcc(this)">🔑 Аккаунт Умный Дом.ру</div>
+                <div class="acc-wrap">
+                    <div class="acc-inner">
+                        <div class="card-body">
+                            <a class="btn-auth" href="/auth">Переавторизоваться по SMS</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top: 12px;">
+                <button class="btn-save btn-blue" onclick="saveSettings()">💾 Применить настройки</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/tab-camera.js"></script>
+    <script src="/tab-base.js"></script>
+    <script src="/tab-settings.js"></script>
+    <script src="/app.js"></script>
+</body>
+
+</html>

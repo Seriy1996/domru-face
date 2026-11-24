@@ -1,0 +1,10 @@
+services:
+  domru-face:
+    build: .
+    container_name: domru-face
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./app:/app/app

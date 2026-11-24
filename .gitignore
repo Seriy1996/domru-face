@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.DS_Store
+Thumbs.db
+
+# Личные данные: токены авторизации, пароли MQTT и фото эталонов
+data/*
+!data/.gitkeep
