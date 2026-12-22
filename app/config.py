@@ -14,7 +14,13 @@ DEFAULT_CONFIG = {
     "auto_open": False,
     "auto_open_cooldown": 15,
     "light_stream": True,
-    "fps": 2,
+    "stream_width": 0,
+    "stream_height": 0,
+    "stream_fps": 0,
+    "stream_bitrate": 0,
+    "analysis_size": 528,
+    "idle_fps": 1,
+    "fps": 4,
     "crop_x": 0,
     "min_face_px": 60,
     "min_sharpness": 35,
@@ -56,16 +62,61 @@ def save_config(updates: dict) -> dict:
     global _CURRENT
     with _LOCK:
         cfg = dict(_CURRENT)
+        source_changed = False
+
         if "stream_source" in updates:
             src = str(updates["stream_source"]).strip()
-            if src in ("domru", "url"):
+            if src in ("domru", "url") and src != cfg.get("stream_source"):
                 cfg["stream_source"] = src
+                source_changed = True
         if "stream_url" in updates:
-            cfg["stream_url"] = str(updates["stream_url"]).strip()
+            new_url = str(updates["stream_url"]).strip()
+            if new_url != cfg.get("stream_url"):
+                cfg["stream_url"] = new_url
+                source_changed = True
         if "camera_id" in updates:
             cid = str(updates["camera_id"]).strip()
-            if cid:
+            if cid and cid != cfg.get("camera_id"):
                 cfg["camera_id"] = cid
+                source_changed = True
+        if "light_stream" in updates:
+            new_ls = bool(updates["light_stream"])
+            if new_ls != cfg.get("light_stream"):
+                cfg["light_stream"] = new_ls
+                source_changed = True
+
+        if source_changed:
+            cfg["stream_width"] = 0
+            cfg["stream_height"] = 0
+            cfg["stream_fps"] = 0
+            cfg["stream_bitrate"] = 0
+
+        if "stream_width" in updates:
+            cfg["stream_width"] = max(0, int(updates["stream_width"]))
+        if "stream_height" in updates:
+            cfg["stream_height"] = max(0, int(updates["stream_height"]))
+        if "stream_fps" in updates:
+            cfg["stream_fps"] = max(0, min(60, int(updates["stream_fps"])))
+        if "stream_bitrate" in updates:
+            cfg["stream_bitrate"] = max(0, int(updates["stream_bitrate"]))
+
+        max_side = min(cfg["stream_width"], cfg["stream_height"])
+        max_analysis = max(240, min(1080, max_side)) if max_side > 0 else 640
+        if "analysis_size" in updates:
+            cfg["analysis_size"] = max(
+                240, min(max_analysis, int(updates["analysis_size"]))
+            )
+        elif max_side > 0 and cfg["analysis_size"] > max_analysis:
+            cfg["analysis_size"] = max_analysis
+
+        max_fps = max(1, min(30, cfg["stream_fps"])) if cfg["stream_fps"] > 0 else 15
+        if "idle_fps" in updates:
+            cfg["idle_fps"] = max(1, min(max_fps, int(updates["idle_fps"])))
+        if "fps" in updates:
+            cfg["fps"] = max(1, min(max_fps, int(updates["fps"])))
+        cfg["fps"] = min(cfg["fps"], max_fps)
+        cfg["idle_fps"] = min(cfg["idle_fps"], cfg["fps"])
+
         if "door_id" in updates:
             cfg["door_id"] = str(updates["door_id"]).strip()
         if "auto_open" in updates:
@@ -74,10 +125,6 @@ def save_config(updates: dict) -> dict:
             cfg["auto_open_cooldown"] = max(
                 5, min(120, int(updates["auto_open_cooldown"]))
             )
-        if "light_stream" in updates:
-            cfg["light_stream"] = bool(updates["light_stream"])
-        if "fps" in updates:
-            cfg["fps"] = max(1, min(10, int(updates["fps"])))
         if "crop_x" in updates:
             cfg["crop_x"] = max(0, min(100, int(updates["crop_x"])))
         if "min_face_px" in updates:

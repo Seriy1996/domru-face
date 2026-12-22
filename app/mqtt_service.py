@@ -6,7 +6,12 @@ import aiomqtt
 from app.config import get_config
 from app.domru_api import DomruClient
 from app.face_engine import YuNetSFacePipeline
-from app.telemetry import broadcast_json, get_status_snapshot, record_door_open
+from app.telemetry import (
+    WS_CLIENTS,
+    broadcast_json,
+    get_status_snapshot,
+    record_door_open,
+)
 
 SENSOR_HOLD_SEC = 30.0
 SENSOR_COOLDOWN_SEC = 35.0
@@ -116,14 +121,22 @@ class DealgateMqttService:
             door_name = await client.open_door(cid, did)
             print(f"[*] MQTT / Алиса: открыта дверь ({door_name})")
             record_door_open("Алиса", door_name, True)
-            await broadcast_json(get_status_snapshot(len(self.pipeline.known_db)))
+            await broadcast_json(
+                get_status_snapshot(
+                    len(self.pipeline.known_db), include_system=bool(WS_CLIENTS)
+                )
+            )
             await broadcast_json(
                 {"door_event": {"ok": True, "message": f"Алиса: {door_name}"}}
             )
         except Exception as e:
             print(f"[!] MQTT ошибка открытия двери: {e}")
             record_door_open("Алиса", "Ошибка открытия", False)
-            await broadcast_json(get_status_snapshot(len(self.pipeline.known_db)))
+            await broadcast_json(
+                get_status_snapshot(
+                    len(self.pipeline.known_db), include_system=bool(WS_CLIENTS)
+                )
+            )
         finally:
             await asyncio.sleep(1.5)
             await self.publish(power_topic, "0")

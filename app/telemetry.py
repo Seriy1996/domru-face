@@ -18,8 +18,11 @@ LAST_DETECTED_FACES: list[dict] = []
 RESTART_NEEDED: bool = False
 
 STATS_DATA: dict = {
+    "stream_ms": 0.0,
     "det_ms": 0.0,
     "rec_ms": 0.0,
+    "total_ms": 0.0,
+    "budget_ms": 500.0,
     "fps": 0.0,
     "frames_total": 0,
     "stream_uptime": "0 мин",
@@ -32,6 +35,7 @@ DOOR_HISTORY: deque[dict] = deque(maxlen=5)
 LAST_CAPTURE_TS: float = 0.0
 LAST_FRAME_TS: float = 0.0
 LAST_CPU_TICKS: tuple[int, int] | None = None
+_CACHED_LOCAL_IP: str | None = None
 
 WS_CLIENTS: set[web.WebSocketResponse] = set()
 
@@ -58,6 +62,12 @@ def record_door_open(mode: str, door_name: str, ok: bool, who: str = "") -> None
         )
 
 
+def set_stream_status(text: str) -> None:
+    global LAST_EVENT_TEXT
+    with STATE_LOCK:
+        LAST_EVENT_TEXT = text
+
+
 async def _broadcast_frame_and_status(jpeg_bytes: bytes, snapshot: dict) -> None:
     if not WS_CLIENTS:
         return
@@ -67,8 +77,8 @@ async def _broadcast_frame_and_status(jpeg_bytes: bytes, snapshot: dict) -> None
             dead.append(ws)
             continue
         try:
-            await ws.send_bytes(jpeg_bytes)
-            await ws.send_json(snapshot)
+            await asyncio.wait_for(ws.send_bytes(jpeg_bytes), timeout=2.0)
+            await asyncio.wait_for(ws.send_json(snapshot), timeout=2.0)
         except Exception:
             dead.append(ws)
     for ws in dead:
@@ -84,7 +94,7 @@ async def broadcast_json(payload: dict) -> None:
             dead.append(ws)
             continue
         try:
-            await ws.send_json(payload)
+            await asyncio.wait_for(ws.send_json(payload), timeout=2.0)
         except Exception:
             dead.append(ws)
     for ws in dead:
@@ -107,10 +117,14 @@ def consume_restart_flag() -> bool:
 
 
 def get_local_ip() -> str:
+    global _CACHED_LOCAL_IP
+    if _CACHED_LOCAL_IP:
+        return _CACHED_LOCAL_IP
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
         ip, _port = s.getsockname()
+        _CACHED_LOCAL_IP = ip
         return ip
     except Exception:
         return "127.0.0.1"
@@ -219,8 +233,11 @@ def update_state(
     clean_img: Image.Image,
     preview_jpeg: bytes,
     status_text: str,
+    stream_ms: float = 0.0,
     det_ms: float = 0.0,
     rec_ms: float = 0.0,
+    total_ms: float = 0.0,
+    budget_ms: float = 500.0,
     stream_started: float = 0.0,
     detected_faces: list[dict] | None = None,
     overlay_faces: list[dict] | None = None,
@@ -242,16 +259,17 @@ def update_state(
     )
     LAST_FRAME_TS = now
 
-    uptime_sec = int(max(0, now - stream_started)) if stream_started else 0
-    mins, secs = divmod(uptime_sec, 60)
-
+    has_clients = bool(WS_CLIENTS)
     faces_copy = list(detected_faces) if detected_faces else []
-    overlay_copy = list(overlay_faces) if overlay_faces is not None else faces_copy
+    overlay_copy = (
+        (list(overlay_faces) if overlay_faces is not None else faces_copy)
+        if has_clients
+        else []
+    )
 
     new_entries: list[dict] = []
     if faces_copy and (now - LAST_CAPTURE_TS) >= 3.0:
         ts_str = datetime.now().strftime("%H:%M:%S")
-        full_copy = clean_img.copy()
         for face in faces_copy:
             try:
                 thumb_bytes = make_face_thumbnail(clean_img, face["box"])
@@ -262,7 +280,7 @@ def update_state(
                         "name": face["name"],
                         "score": round(face["score"], 2),
                         "thumb_jpeg": thumb_bytes,
-                        "full_img": full_copy,
+                        "full_img": clean_img,
                     }
                 )
             except Exception as e:
@@ -277,17 +295,24 @@ def update_state(
         LAST_EVENT_TEXT = status_text
         LAST_DETECTED_FACES = overlay_copy
 
-        STATS_DATA["det_ms"] = round(det_ms, 1)
-        STATS_DATA["rec_ms"] = round(rec_ms, 1)
-        STATS_DATA["fps"] = round(fps, 1)
+        if has_clients:
+            uptime_sec = int(max(0, now - stream_started)) if stream_started else 0
+            mins, secs = divmod(uptime_sec, 60)
+            STATS_DATA["stream_ms"] = round(stream_ms, 1)
+            STATS_DATA["det_ms"] = round(det_ms, 1)
+            STATS_DATA["rec_ms"] = round(rec_ms, 1)
+            STATS_DATA["total_ms"] = round(total_ms, 1)
+            STATS_DATA["budget_ms"] = round(budget_ms, 1)
+            STATS_DATA["fps"] = round(fps, 1)
+            STATS_DATA["stream_uptime"] = f"{mins}м {secs}с"
+            STATS_DATA["faces_count"] = faces_count
+
         STATS_DATA["frames_total"] += 1
-        STATS_DATA["stream_uptime"] = f"{mins}м {secs}с"
-        STATS_DATA["faces_count"] = faces_count
 
         for entry in reversed(new_entries):
             RECENT_FACES.appendleft(entry)
 
-    if WS_CLIENTS and preview_jpeg:
+    if has_clients and preview_jpeg:
         try:
             loop = asyncio.get_running_loop()
             snapshot = get_status_snapshot(faces_count)
@@ -296,8 +321,8 @@ def update_state(
             pass
 
 
-def get_status_snapshot(faces_count: int) -> dict:
-    sys_info = get_system_health()
+def get_status_snapshot(faces_count: int, include_system: bool = True) -> dict:
+    sys_info = get_system_health() if include_system else None
     with STATE_LOCK:
         st = LAST_EVENT_TEXT
         faces = list(LAST_DETECTED_FACES)
@@ -313,14 +338,16 @@ def get_status_snapshot(faces_count: int) -> dict:
             }
             for x in RECENT_FACES
         ]
-    return {
+    res: dict = {
         "status": st,
         "faces": faces,
         "door_logs": door_logs,
         "stats": stats,
-        "system": sys_info,
         "logs": logs,
     }
+    if sys_info is not None:
+        res["system"] = sys_info
+    return res
 
 
 def get_recent_thumb(capture_id: str) -> bytes | None:
@@ -335,7 +362,7 @@ def get_recent_full_image(capture_id: str) -> Image.Image | None:
     with STATE_LOCK:
         for item in RECENT_FACES:
             if item["id"] == capture_id:
-                return item["full_img"].copy()
+                return item["full_img"]
     return None
 
 
@@ -346,4 +373,4 @@ def get_latest_preview() -> bytes | None:
 
 def get_latest_clean_image() -> Image.Image | None:
     with STATE_LOCK:
-        return LATEST_CLEAN_IMG.copy() if LATEST_CLEAN_IMG else None
+        return LATEST_CLEAN_IMG

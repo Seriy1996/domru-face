@@ -5,7 +5,12 @@ from datetime import datetime
 from app.config import get_config
 from app.domru_api import DomruClient
 from app.face_engine import YuNetSFacePipeline
-from app.telemetry import broadcast_json, get_status_snapshot, record_door_open
+from app.telemetry import (
+    WS_CLIENTS,
+    broadcast_json,
+    get_status_snapshot,
+    record_door_open,
+)
 
 LAST_AUTO_OPEN_TS: float = 0.0
 AUTO_OPEN_IN_PROGRESS: bool = False
@@ -43,7 +48,9 @@ async def trigger_auto_open(
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         print(f"[{now_str}] Автооткрытие: {door_name} для {person_name} ({score:.2f})")
         record_door_open("Авто", door_name, True, person_name)
-        await broadcast_json(get_status_snapshot(len(pipeline.known_db)))
+        await broadcast_json(
+            get_status_snapshot(len(pipeline.known_db), include_system=bool(WS_CLIENTS))
+        )
         await broadcast_json(
             {
                 "door_event": {
@@ -55,12 +62,14 @@ async def trigger_auto_open(
     except Exception as e:
         print(f"[!] Ошибка автооткрытия двери: {e}")
         record_door_open("Авто", "Ошибка открытия", False, person_name)
-        await broadcast_json(get_status_snapshot(len(pipeline.known_db)))
+        await broadcast_json(
+            get_status_snapshot(len(pipeline.known_db), include_system=bool(WS_CLIENTS))
+        )
         await broadcast_json(
             {
                 "door_event": {
                     "ok": False,
-                    "message": f"Ошибка автооткрытия: {e}",
+                    "message": f"Ошибка открытия: {e}",
                 }
             }
         )

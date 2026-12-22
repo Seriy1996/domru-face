@@ -74,7 +74,7 @@ def align_face_pil(pil_img: Image.Image, landmarks: np.ndarray) -> Image.Image:
 class YuNetSFacePipeline:
     def __init__(self) -> None:
         self.det_sess = create_ort_session(YUNET_PATH, threads=2)
-        self.rec_sess = create_ort_session(SFACE_PATH, threads=2)
+        self.rec_sess = create_ort_session(SFACE_PATH, threads=3)
 
         det_in = next(iter(self.det_sess.get_inputs()))
         self.det_input = det_in.name
@@ -85,6 +85,29 @@ class YuNetSFacePipeline:
         self.strides = (8, 16, 32)
         self.known_db: list[tuple[str, np.ndarray]] = []
         self.db_lock = threading.Lock()
+        self._tls = threading.local()
+
+    def _get_det_blob(self, det_img: Image.Image) -> np.ndarray:
+        blob = getattr(self._tls, "det_blob", None)
+        if blob is None:
+            blob = np.empty((1, 3, self.det_h, self.det_w), dtype=np.float32)
+            self._tls.det_blob = blob
+        rgb = np.asarray(det_img, dtype=np.float32)
+        blob[0, 0] = rgb[:, :, 2]
+        blob[0, 1] = rgb[:, :, 1]
+        blob[0, 2] = rgb[:, :, 0]
+        return blob
+
+    def _get_rec_blob(self, aligned_img: Image.Image) -> np.ndarray:
+        blob = getattr(self._tls, "rec_blob", None)
+        if blob is None:
+            blob = np.empty((1, 3, 112, 112), dtype=np.float32)
+            self._tls.rec_blob = blob
+        rgb = np.asarray(aligned_img, dtype=np.float32)
+        blob[0, 0] = rgb[:, :, 2]
+        blob[0, 1] = rgb[:, :, 1]
+        blob[0, 2] = rgb[:, :, 0]
+        return blob
 
     def detect_faces(
         self, pil_img: Image.Image, score_thresh: float | None = None
@@ -98,12 +121,9 @@ class YuNetSFacePipeline:
         det_img = (
             pil_img
             if (orig_w == det_w and orig_h == det_h)
-            else pil_img.resize((det_w, det_h), Image.BILINEAR)
+            else pil_img.resize((det_w, det_h), Image.BOX)
         )
-        rgb = np.asarray(det_img, dtype=np.float32)
-        blob = np.ascontiguousarray(np.transpose(rgb[:, :, ::-1], (2, 0, 1)))[
-            np.newaxis, ...
-        ]
+        blob = self._get_det_blob(det_img)
 
         outputs = self.det_sess.run(None, {self.det_input: blob})
         scale_x = orig_w / det_w
@@ -175,10 +195,7 @@ class YuNetSFacePipeline:
 
     def get_embedding(self, pil_img: Image.Image, landmarks: np.ndarray) -> np.ndarray:
         aligned = align_face_pil(pil_img, landmarks)
-        rgb = np.asarray(aligned, dtype=np.float32)
-        blob = np.ascontiguousarray(np.transpose(rgb[:, :, ::-1], (2, 0, 1)))[
-            np.newaxis, ...
-        ]
+        blob = self._get_rec_blob(aligned)
 
         raw_out = next(iter(self.rec_sess.run(None, {self.rec_input: blob})))
         emb = raw_out.reshape(-1)

@@ -7,17 +7,11 @@ from app.telemetry import request_stream_restart
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(os.path.dirname(WEB_DIR))
 
-AUTH_HTML_PATH = os.path.join(WEB_DIR, "static", "auth.html")
 TOKENS_FILE = os.path.join(ROOT_DIR, "data", "domru_tokens.json")
 DUMMY_TOKENS = "/tmp/domru_nonexistent_tmp.json"
 
 
 def register_auth_routes(app: web.Application) -> None:
-    async def handle_auth_page(request: web.Request) -> web.Response:
-        if not os.path.exists(AUTH_HTML_PATH):
-            return web.Response(status=404, text="Файл auth.html не найден")
-        return web.FileResponse(AUTH_HTML_PATH)
-
     async def handle_auth_contracts(request: web.Request) -> web.Response:
         body = await request.json()
         phone = str(body.get("phone", "")).strip()
@@ -79,7 +73,6 @@ def register_auth_routes(app: web.Application) -> None:
                 {"ok": False, "message": f"Неверный код или ошибка: {e}"}
             )
 
-    app.router.add_get("/auth", handle_auth_page)
     app.router.add_post("/api/auth/contracts", handle_auth_contracts)
     app.router.add_post("/api/auth/sms", handle_auth_sms)
     app.router.add_post("/api/auth/verify", handle_auth_verify)
